@@ -28,22 +28,11 @@
 
 extern void TimingDelay_Decrement(void);
 
-/* 按键确认标志（定义在 main_key_exti.c，由本文件的 EXTI 服务函数置位） */
-extern volatile uint8_t g_led_key_pressed;   /* K1 -> 七彩灯 */
-extern volatile uint8_t g_beep_key_pressed;  /* K2 -> 蜂鸣器 */
-
-/**
-  * @brief  软件消抖延时（约 20ms，HCLK=72MHz）
-  * @note   放在中断中做简易消抖；按键为降低抖动已有硬件 RC 滤波，
-  *         这里再延时确认电平，避免一次按下被识别为多次。
-  */
-static void EXTI_Debounce_Delay(void)
-{
-    volatile uint32_t i;
-    for (i = 0; i < 250000; i++)
-    {
-    }
-}
+/* 串口环形接收缓冲（定义在 main_usart_echo.c，由本文件的 USART1 服务函数写入） */
+#define UART_RX_BUF_SIZE  64
+extern volatile uint8_t  g_uart_rx_buf[UART_RX_BUF_SIZE];  /* 接收缓冲 */
+extern volatile uint16_t g_uart_rx_head;                   /* 写指针：中断更新 */
+extern volatile uint16_t g_uart_rx_tail;                   /* 读指针：主循环更新 */
 
 /** @addtogroup STM32F10x_StdPeriph_Template
   * @{
@@ -61,36 +50,24 @@ static void EXTI_Debounce_Delay(void)
 /******************************************************************************/
 
 /**
-  * @brief  K1 外部中断服务函数（PA0 -> EXTI Line 0）
-  *         消抖确认后翻转七彩灯开关标志，实际动作在主循环执行。
+  * @brief  USART1 接收中断服务函数
+  *         收到一个字节就存入缓冲并置标志，命令解析与动作在主循环执行，
+  *         保证中断服务函数短小、不阻塞。
   */
-void EXTI0_IRQHandler(void)
+void USART1_IRQHandler(void)
 {
-    if (EXTI_GetITStatus(EXTI_Line0) != RESET)
+    if (USART_GetITStatus(USART1, USART_IT_RXNE) != RESET)
     {
-        EXTI_Debounce_Delay();              /* 延时消抖 */
-        if (GPIO_ReadInputDataBit(GPIOA, GPIO_Pin_0) == 1)   /* 确认仍为按下 */
-        {
-            g_led_key_pressed = 1;          /* 置确认标志 */
-        }
-        EXTI_ClearITPendingBit(EXTI_Line0); /* 清中断标志 */
-    }
-}
+        uint8_t  dat  = (uint8_t)USART_ReceiveData(USART1);   /* 读数据（同时清 RXNE） */
+        uint16_t next = (uint16_t)((g_uart_rx_head + 1) % UART_RX_BUF_SIZE);
 
-/**
-  * @brief  K2 外部中断服务函数（PC13 -> EXTI Line 13，共用 15_10 向量）
-  *         消抖确认后翻转蜂鸣器开关标志，实际动作在主循环执行。
-  */
-void EXTI15_10_IRQHandler(void)
-{
-    if (EXTI_GetITStatus(EXTI_Line13) != RESET)
-    {
-        EXTI_Debounce_Delay();              /* 延时消抖 */
-        if (GPIO_ReadInputDataBit(GPIOC, GPIO_Pin_13) == 1)  /* 确认仍为按下 */
+        /* 缓冲未满则写入；满了丢弃本字节，绝不覆盖尚未处理的数据 */
+        if (next != g_uart_rx_tail)
         {
-            g_beep_key_pressed = 1;         /* 置确认标志 */
+            g_uart_rx_buf[g_uart_rx_head] = dat;
+            g_uart_rx_head = next;
         }
-        EXTI_ClearITPendingBit(EXTI_Line13);/* 清中断标志 */
+        USART_ClearITPendingBit(USART1, USART_IT_RXNE);
     }
 }
 
