@@ -28,6 +28,23 @@
 
 extern void TimingDelay_Decrement(void);
 
+/* 按键确认标志（定义在 main_key_exti.c，由本文件的 EXTI 服务函数置位） */
+extern volatile uint8_t g_led_key_pressed;   /* K1 -> 七彩灯 */
+extern volatile uint8_t g_beep_key_pressed;  /* K2 -> 蜂鸣器 */
+
+/**
+  * @brief  软件消抖延时（约 20ms，HCLK=72MHz）
+  * @note   放在中断中做简易消抖；按键为降低抖动已有硬件 RC 滤波，
+  *         这里再延时确认电平，避免一次按下被识别为多次。
+  */
+static void EXTI_Debounce_Delay(void)
+{
+    volatile uint32_t i;
+    for (i = 0; i < 250000; i++)
+    {
+    }
+}
+
 /** @addtogroup STM32F10x_StdPeriph_Template
   * @{
   */
@@ -42,6 +59,40 @@ extern void TimingDelay_Decrement(void);
 /******************************************************************************/
 /*            Cortex-M3 Processor Exceptions Handlers                         */
 /******************************************************************************/
+
+/**
+  * @brief  K1 外部中断服务函数（PA0 -> EXTI Line 0）
+  *         消抖确认后翻转七彩灯开关标志，实际动作在主循环执行。
+  */
+void EXTI0_IRQHandler(void)
+{
+    if (EXTI_GetITStatus(EXTI_Line0) != RESET)
+    {
+        EXTI_Debounce_Delay();              /* 延时消抖 */
+        if (GPIO_ReadInputDataBit(GPIOA, GPIO_Pin_0) == 1)   /* 确认仍为按下 */
+        {
+            g_led_key_pressed = 1;          /* 置确认标志 */
+        }
+        EXTI_ClearITPendingBit(EXTI_Line0); /* 清中断标志 */
+    }
+}
+
+/**
+  * @brief  K2 外部中断服务函数（PC13 -> EXTI Line 13，共用 15_10 向量）
+  *         消抖确认后翻转蜂鸣器开关标志，实际动作在主循环执行。
+  */
+void EXTI15_10_IRQHandler(void)
+{
+    if (EXTI_GetITStatus(EXTI_Line13) != RESET)
+    {
+        EXTI_Debounce_Delay();              /* 延时消抖 */
+        if (GPIO_ReadInputDataBit(GPIOC, GPIO_Pin_13) == 1)  /* 确认仍为按下 */
+        {
+            g_beep_key_pressed = 1;         /* 置确认标志 */
+        }
+        EXTI_ClearITPendingBit(EXTI_Line13);/* 清中断标志 */
+    }
+}
 
 /**
   * @brief  This function handles NMI exception.
